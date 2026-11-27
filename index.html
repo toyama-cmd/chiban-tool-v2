@@ -634,7 +634,15 @@ async function a12Check(){
     if (n6) inNoyo++; if (n6||n5) inNogyo++;
   }
   const status = inNoyo ? "aoji" : (inNogyo ? "shiro" : "out");
-  return { status, part: inNoyo && inNoyo<pts.length, year: fc.year||"2015" };
+  // 農用地区域（青地）の境界までの距離。過去案件の検証で、外れはすべて境界から100m以内だった
+  let dmin = Infinity; const pt = current.pt, pad = 0.0015;
+  for (const f of fc.features){
+    if (f.properties.k!==6) continue;
+    const b=f.bbox; if (pt[0]<b[0]-pad||pt[0]>b[2]+pad||pt[1]<b[1]-pad||pt[1]>b[3]+pad) continue;
+    const ls = turf.flatten(turf.polygonToLine(f)).features;
+    for (const l of ls){ const d = turf.pointToLineDistance(pt, l, { units:"meters" }); if (d<dmin) dmin=d; }
+  }
+  return { status, part: inNoyo && inNoyo<pts.length, year: fc.year||"2015", edge: dmin, near: dmin < 100 };
 }
 
 // ---- 農地ナビのダウンロードファイル（GeoJSON等）の読込
@@ -750,13 +758,14 @@ function drawAoji(){
     head = isAo ? "青地（農用地区域内）" : "白地（農用地区域外）"; cls = isAo?"ng":"ok"; sub="eMAFF農地ナビのデータで判定（確定値）";
   } else if (current.aojiSrc==="manual"){
     head = answers.aoji==="yes" ? "青地（手入力）" : answers.aoji==="no" ? "白地（手入力）" : "未確認"; cls = answers.aoji==="yes"?"ng":answers.aoji==="no"?"ok":"na";
-  } else if (A && A.status==="aoji"){ head = "青地の可能性あり"+(A.part?"（筆の一部）":""); cls="ng"; sub="国土数値情報で農用地区域内。縮尺約5万分の1・2015年度の参考値のため、農地ナビで確定してください。"; }
+  } else if (A && A.near && ["aoji","shiro","out"].includes(A.status)){ head = `要確認（青地の境界から約${Math.round(A.edge)}m）`; cls="warn"; sub=`国土数値情報では「${A.status==="aoji"?"農用地区域内":"農用地区域外"}」ですが、境界から100m以内です。過去案件の検証では、自動判定の外れはすべてこの範囲でした。農地ナビのファイルで確定してください。`; }
+  else if (A && A.status==="aoji"){ head = "青地の可能性あり"+(A.part?"（筆の一部）":""); cls="ng"; sub="国土数値情報で農用地区域内。縮尺約5万分の1・2015年度の参考値のため、農地ナビで確定してください。"; }
   else if (A && A.status==="shiro"){ head = "白地の可能性が高い（農振地域内）"; cls="ok"; sub="国土数値情報で農業振興地域内・農用地区域外。2015年度以降の変更がありうるため、農地ナビで確定してください。"; }
-  else if (A && A.status==="out"){ head = "農振地域外（白地）"; cls="ok"; sub="国土数値情報で農業振興地域外（参考値）。"; }
+  else if (A && A.status==="out"){ head = "白地（農振地域外の可能性）"; cls="ok"; sub="国土数値情報で農業振興地域外。農振地域の境界は粗いため、実際は農振地域内の白地の場合があります（参考値）。"; }
   else if (A && A.status==="outarea"){ head = "自動判定の対象外の県"; cls="na"; sub="自動判定は茨城・栃木・群馬・埼玉・千葉の5県のみ。農地ナビのファイルを読み込んでください。"; }
   else if (A && A.status==="loading"){ head = '<span class="spin"></span> 判定中…'; cls="na"; }
   else { head = "未判定"; cls="na"; sub="農地ナビのファイルを読み込んでください。"; }
-  const col = {ng:"var(--ng)",ok:"var(--ok)",na:"var(--sub)"}[cls];
+  const col = {ng:"var(--ng)",ok:"var(--ok)",warn:"var(--warn)",na:"var(--sub)"}[cls];
   box.innerHTML = `
     <div style="font-size:12px;color:var(--sub)">青地（農用地区域内）／白地</div>
     <div class="result-zone"><span style="color:${col}">${head}</span></div>
@@ -810,7 +819,7 @@ async function renderAoji(){
   if (current!==mine) return;
   current.a12 = res;
   // 参考判定は、農地ナビ・手入力の結果が無いときだけ農地区分に反映
-  if (!current.aojiSrc){
+  if (!current.aojiSrc && !res.near){
     if (res.status==="aoji") answers.aoji="yes";
     else if (res.status==="out" || res.status==="shiro") answers.aoji="no";
     renderZone();
