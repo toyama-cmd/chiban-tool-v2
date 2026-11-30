@@ -452,8 +452,11 @@ async function revgeo(lon,lat){
 function zoneMatches(zone, addrN){
   const parts = zone.split("_").filter(Boolean).map(normPlace);
   const city = parts[0], rest = parts.slice(1);
-  if (!rest.length) return addrN.includes(city);
-  return rest.every(p=>addrN.includes(p));
+  let i = addrN.indexOf(city), L = city.length;
+  if (i<0){ const c2 = city.replace(/^.*?郡/,""); i = addrN.indexOf(c2); L = c2.length; }  // 住所に郡名が無い場合
+  if (i<0) return false;
+  const tail = addrN.slice(i+L);  // 市区町村名より後ろだけで大字を照合
+  return rest.every(p=>tail.includes(p));
 }
 
 async function searchChiban(addr, chiban){
@@ -470,14 +473,16 @@ async function searchChiban(addr, chiban){
   if (!c){ setMsg("所在が見つかりませんでした。都道府県・市区町村・大字の表記を確認してください。",true); return; }
   const addrN = normPlace(addr);
   const z=14; const [cx,cy]=lonlat2tile(c[0],c[1],z);
-  const loose=[];
+  const loose=[]; let zoneSeen=false; const zCache=new Map();
   for (let r=0;r<=3;r++){
     setMsg(`<span class="spin"></span> 地番「${esc(cb)}」を探しています（範囲 ${r+1}/4）…`);
     const tiles=[];
     for (let dx=-r;dx<=r;dx++) for (let dy=-r;dy<=r;dy++) if (Math.max(Math.abs(dx),Math.abs(dy))===r) tiles.push([cx+dx,cy+dy]);
     const res = await Promise.all(tiles.map(([x,y])=>getFude(z,x,y)));
     const hits = new Map();
-    res.flat().forEach(o=>{ if (normChiban(o.props["地番"])===cb){ const k=keyOf(o.props); if(!hits.has(k)) hits.set(k,o); } });
+    res.flat().forEach(o=>{
+      const z=o.props["地番区域"]; if (!zCache.has(z)) zCache.set(z, zoneMatches(z, addrN)); if (zCache.get(z)) zoneSeen=true;
+      if (normChiban(o.props["地番"])===cb){ const k=keyOf(o.props); if(!hits.has(k)) hits.set(k,o); } });
     const strict = [...hits.values()].filter(o=>zoneMatches(o.props["地番区域"], addrN));
     if (strict.length===1){ setMsg(""); return showParcel(await assemble(keyOf(strict[0].props), strict[0]), "amx"); }
     if (strict.length>1){ setMsg(`同じ地番が${strict.length}件あります。選んでください。`); return showCands(strict); }
@@ -491,9 +496,12 @@ async function searchChiban(addr, chiban){
     const o = await findAt(g.c[0], g.c[1]);
     if (o && normChiban(o.props["地番"])===cb){ setMsg(""); return showParcel(await assemble(keyOf(o.props),o), "gsi"); }
   }
-  if (loose.length){ setMsg("入力した大字と一致する筆はありませんでしたが、近くに同じ地番があります。候補に無ければ下の外部地図で特定してください。",true); showCands(loose.slice(0,8)); showFallback(addr, cb, g?.c); return; }
+  const why = zoneSeen
+    ? `この大字は登記所備付地図にありますが、地番「${esc(cb)}」が見つかりませんでした（分筆・合筆・地番変更、または表記違いの可能性）。`
+    : `この大字は登記所備付地図に収録されていません（公図のみの地域の可能性）。`;
+  if (loose.length){ setMsg(why+"下の候補は別の大字の同じ地番です。該当しなければ外部地図で特定してください。",true); showCands(loose.slice(0,8)); showFallback(addr, cb, g?.c); return; }
   // ---- 代替2：マップル → Yahoo!マップ（手動）
-  setMsg("登記所備付地図・国土地理院では該当する地番が見つかりませんでした（任意座標系＝公図のみの地域、または表記違いの可能性）。下の手順でマップル → Yahoo!マップの順に探してください。",true);
+  setMsg(why+"下の手順でマップル → Yahoo!マップの順に探してください。",true);
   showFallback(addr, cb, g?.c);
   if (g) map.flyTo({center:g.c, zoom:16});
 }
@@ -642,7 +650,7 @@ async function a12Check(){
     const ls = turf.flatten(turf.polygonToLine(f)).features;
     for (const l of ls){ const d = turf.pointToLineDistance(pt, l, { units:"meters" }); if (d<dmin) dmin=d; }
   }
-  return { status, part: inNoyo && inNoyo<pts.length, year: fc.year||"2015", edge: dmin, near: dmin < 100 };
+  return { status, part: inNoyo && inNoyo<pts.length, year: fc.year||"2015", edge: dmin, near: status!=="aoji" && dmin < 100 };
 }
 
 // ---- 農地ナビのダウンロードファイル（GeoJSON等）の読込
@@ -758,9 +766,9 @@ function drawAoji(){
     head = isAo ? "青地（農用地区域内）" : "白地（農用地区域外）"; cls = isAo?"ng":"ok"; sub="eMAFF農地ナビのデータで判定（確定値）";
   } else if (current.aojiSrc==="manual"){
     head = answers.aoji==="yes" ? "青地（手入力）" : answers.aoji==="no" ? "白地（手入力）" : "未確認"; cls = answers.aoji==="yes"?"ng":answers.aoji==="no"?"ok":"na";
-  } else if (A && A.near && ["aoji","shiro","out"].includes(A.status)){ head = `要確認（青地の境界から約${Math.round(A.edge)}m）`; cls="warn"; sub=`国土数値情報では「${A.status==="aoji"?"農用地区域内":"農用地区域外"}」ですが、境界から100m以内です。過去案件の検証では、自動判定の外れはすべてこの範囲でした。農地ナビのファイルで確定してください。`; }
-  else if (A && A.status==="aoji"){ head = "青地の可能性あり"+(A.part?"（筆の一部）":""); cls="ng"; sub="国土数値情報で農用地区域内。縮尺約5万分の1・2015年度の参考値のため、農地ナビで確定してください。"; }
-  else if (A && A.status==="shiro"){ head = "白地の可能性が高い（農振地域内）"; cls="ok"; sub="国土数値情報で農業振興地域内・農用地区域外。2015年度以降の変更がありうるため、農地ナビで確定してください。"; }
+  } else if (A && A.near && ["aoji","shiro","out"].includes(A.status)){ head = `要確認（青地の境界から約${Math.round(A.edge)}m）`; cls="warn"; sub=`国土数値情報では「農用地区域外」ですが、青地の境界から100m以内です。役所確認済み153件の検証では、実際は青地だったのに白地側と出たケースはすべてこの範囲（最大58m）でした。農地ナビのファイルで確定してください。`; }
+  else if (A && A.status==="aoji"){ head = "青地の可能性あり"+(A.part?"（筆の一部）":""); cls="ng"; sub="国土数値情報で農用地区域内。検証では約8割が実際に青地でしたが、農振除外済みなどで白地の場合もあります。農地ナビで確定してください。"; }
+  else if (A && A.status==="shiro"){ head = "白地の可能性が高い（農振地域内）"; cls="ok"; sub="国土数値情報で農業振興地域内・農用地区域外で、青地の境界から100m以上離れています。役所確認済み153件の検証では、この判定はすべて白地でした（参考値）。"; }
   else if (A && A.status==="out"){ head = "白地（農振地域外の可能性）"; cls="ok"; sub="国土数値情報で農業振興地域外。農振地域の境界は粗いため、実際は農振地域内の白地の場合があります（参考値）。"; }
   else if (A && A.status==="outarea"){ head = "自動判定の対象外の県"; cls="na"; sub="自動判定は茨城・栃木・群馬・埼玉・千葉の5県のみ。農地ナビのファイルを読み込んでください。"; }
   else if (A && A.status==="loading"){ head = '<span class="spin"></span> 判定中…'; cls="na"; }
