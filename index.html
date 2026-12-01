@@ -492,8 +492,42 @@ function zoneMatches(zone, addrN){
   return rest.every(p=>tail.includes(p));
 }
 
+/* ---- 見つからない時：できるだけ近い場所へ地図を移動 ---- */
+let approxMarker = null;
+function clearApprox(){ if (approxMarker){ approxMarker.remove(); approxMarker=null; } }
+function chibanNums(s){ const m=normChiban(s).match(/^(\d+)(?:-(\d+))?/); return m ? [ +m[1], m[2]!==undefined ? +m[2] : 0 ] : null; }
+function approxPlace(cb, same, g, gNum, c, addr){
+  clearApprox();
+  const t = chibanNums(cb);
+  let best=null, bs=Infinity;
+  if (t) for (const o of same){
+    const n = chibanNums(o.props["地番"]); if (!n) continue;
+    const sc = n[0]===t[0] ? Math.abs(n[1]-t[1]) : 1000 + Math.abs(n[0]-t[0])*10 + n[1]/1000;
+    if (sc < bs){ bs=sc; best=o; }
+  }
+  let pt=null, zoom=17.5, label="", kind="";
+  // 1) 同じ大字で地番が近い筆（本番が同じ、または本番の差が50以内）
+  if (best && bs < 1000 + 50*10){
+    const g2 = best.f.toGeoJSON(best.x,best.y,best.z);
+    pt = turf.pointOnFeature(g2).geometry.coordinates;
+    const same0 = bs<1000;
+    zoom = same0 ? 18 : 17.3;
+    label = `近い地番「${best.props["地番"]}」の付近`; kind = same0 ? "同じ本番の筆" : "番号が近い筆";
+  }
+  // 2) 国土地理院の住所検索で地番の一部がヒット
+  else if (g && gNum && (cb===gNum || cb.startsWith(gNum.split("-")[0]))){ pt=g.c; zoom=17.5; label=`国土地理院の住所検索で見つかった「${g.title}」の地点`; kind="住所検索（地番）"; }
+  // 3) 大字・字の代表点
+  else if (g || c){ pt = g ? g.c : c; zoom=16; label=`「${g?.title||addr}」の代表点（大字・字の中心付近）`; kind="大字の代表点"; }
+  if (!pt) return null;
+  const el=document.createElement("div");
+  el.style.cssText="background:#ff9800;color:#fff;font-size:12px;font-weight:700;padding:3px 8px;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.4);white-space:nowrap";
+  el.textContent = `この付近？（${kind}）`;
+  approxMarker = new maplibregl.Marker({ element:el, anchor:"bottom" }).setLngLat(pt).addTo(map);
+  map.flyTo({ center:pt, zoom, duration:900 });
+  return { pt, label, kind };
+}
 async function searchChiban(addr, chiban){
-  $("cands").innerHTML=""; hideFallback(); try{ hideKzAlign(); }catch(e){}
+  $("cands").innerHTML=""; hideFallback(); try{ hideKzAlign(); }catch(e){} clearApprox();
   const cb = normChiban(chiban);
   lastQuery = { addr, chiban:cb };
   if (!addr || !cb){ setMsg("所在と地番を入力してください。",true); return; }
@@ -506,7 +540,7 @@ async function searchChiban(addr, chiban){
   if (!c){ setMsg("所在が見つかりませんでした。都道府県・市区町村・大字の表記を確認してください。",true); return; }
   const addrN = normPlace(addr);
   const z=14; const [cx,cy]=lonlat2tile(c[0],c[1],z);
-  const loose=[]; let zoneSeen=false; const zCache=new Map();
+  const loose=[]; let zoneSeen=false; const zCache=new Map(); const same=new Map();
   for (let r=0;r<=3;r++){
     setMsg(`<span class="spin"></span> 地番「${esc(cb)}」を探しています（範囲 ${r+1}/4）…`);
     const tiles=[];
@@ -514,7 +548,7 @@ async function searchChiban(addr, chiban){
     const res = await Promise.all(tiles.map(([x,y])=>getFude(z,x,y)));
     const hits = new Map();
     res.flat().forEach(o=>{
-      const z=o.props["地番区域"]; if (!zCache.has(z)) zCache.set(z, zoneMatches(z, addrN)); if (zCache.get(z)) zoneSeen=true;
+      const z=o.props["地番区域"]; if (!zCache.has(z)) zCache.set(z, zoneMatches(z, addrN)); if (zCache.get(z)){ zoneSeen=true; const k=keyOf(o.props); if(!same.has(k)) same.set(k,o); }
       if (normChiban(o.props["地番"])===cb){ const k=keyOf(o.props); if(!hits.has(k)) hits.set(k,o); } });
     const strict = [...hits.values()].filter(o=>zoneMatches(o.props["地番区域"], addrN));
     if (strict.length===1){ setMsg(""); return showParcel(await assemble(keyOf(strict[0].props), strict[0]), "amx"); }
@@ -532,11 +566,12 @@ async function searchChiban(addr, chiban){
   const why = zoneSeen
     ? `この大字は登記所備付地図にありますが、地番「${esc(cb)}」が見つかりませんでした（分筆・合筆・地番変更、または表記違いの可能性）。`
     : `この大字は登記所備付地図に収録されていません（公図のみの地域の可能性）。`;
-  if (loose.length){ setMsg(why+"下の候補は別の大字の同じ地番です。該当しなければ、下のA（公図データ）またはB（外部地図）で特定してください。",true); showCands(loose.slice(0,8)); showFallback(addr, cb, g?.c); return; }
+  const ap = approxPlace(cb, [...same.values()], g, gNum, c, addr);
+  const apTxt = ap ? `<br><b>地図は${ap.label}へ移動しました。</b>` : "";
+  if (loose.length){ setMsg(why+"下の候補は別の大字の同じ地番です。該当しなければ、下のA（公図データ）またはB（外部地図）で特定してください。"+apTxt,true); showCands(loose.slice(0,8)); showFallback(addr, cb, g?.c); return; }
   // ---- 代替2：マップル → Yahoo!マップ（手動）
-  setMsg(why+"下のA（公図データ）で探すか、B（マップル → Yahoo!マップ）で位置を特定してください。",true);
+  setMsg(why+"下のA（公図データ）で探すか、B（マップル → Yahoo!マップ）で位置を特定してください。"+apTxt,true);
   showFallback(addr, cb, g?.c);
-  if (g) map.flyTo({center:g.c, zoom:16});
 }
 function zoneLabel(z){ return z.split("_").filter(Boolean).join(" "); }
 function showCands(list){
@@ -729,6 +764,7 @@ function kzStartAlign(){
   KZ.pairs=[]; KZ.pend=null; KZ.mode="pickKouzu";
   $("kzAlign").classList.remove("hidden");
   kzDrawSvg(); kzStep();
+  if (approxMarker) map.flyTo({ center:approxMarker.getLngLat(), zoom:Math.max(map.getZoom(),17.5), duration:700 });
 }
 function kzStep(){
   const n=KZ.pairs.length, s=$("kzStepTxt");
@@ -812,7 +848,7 @@ async function showParcel(geom, src="amx"){
   const PO = !!p._pointOnly;
   const area = turf.area(geom);
   const pt = turf.pointOnFeature(geom).geometry.coordinates;
-  current = { geom, p, pt, area, src, PO };
+  current = { geom, p, pt, area, src, PO }; clearApprox();
   const S = SRC[src]||SRC.amx;
   $("rSrc").innerHTML = `<span class="src ${S.cls}">参照元：${esc(S.label)}</span>`;
   map.getSource("sel").setData(geom);
