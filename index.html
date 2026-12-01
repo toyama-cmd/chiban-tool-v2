@@ -46,6 +46,8 @@ table.kv th{text-align:left;color:var(--sub);font-weight:normal;width:38%;paddin
 table.kv td{padding:5px 0;word-break:break-all}
 table.kv tr+tr{border-top:1px dashed var(--line)}
 .big{font-size:17px;font-weight:700}
+.kzbox{border:1px solid var(--line);border-radius:10px;padding:10px;margin:6px 0 4px;background:#fafcfb}
+.drop{display:block;border:2px dashed var(--line);border-radius:8px;padding:12px;text-align:center;font-size:12.5px;color:var(--sub);cursor:pointer;margin-top:6px}.drop.over{border-color:var(--ok);background:#eef8f1}
 .badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700}
 .b-ng{background:#fde8e8;color:var(--ng)}.b-warn{background:#fff3e0;color:var(--warn)}.b-ok{background:#e6f4ec;color:var(--ok)}.b-na{background:#eef1f5;color:var(--sub)}
 .result-zone{font-size:20px;font-weight:800;margin:4px 0 2px}
@@ -126,7 +128,31 @@ table.srcs tr+tr{border-top:1px dashed var(--line)}
       <div class="msg" id="msg"></div>
       <div class="cands" id="cands"></div>
       <div id="fallback" class="hidden">
-        <h3>登記所備付地図で特定できませんでした → 外部地図で位置を特定</h3>
+        <h3>登記所備付地図で特定できませんでした</h3>
+        <div class="kzbox">
+          <div style="font-weight:700;font-size:13px">A. 公図データ（法務省・市町村ZIP）から探す <span class="badge b-na">試作</span></div>
+          <ol style="margin:6px 0 4px">
+            <li><a href="https://www.geospatial.jp/ckan/dataset?q=%E7%99%BB%E8%A8%98%E6%89%80%E5%82%99%E4%BB%98%E5%9C%B0%E5%9B%B3" target="_blank" rel="noopener">G空間情報センター</a>で「登記所備付地図データ 〇〇県」を開き、最新年版の<b>該当市町村のZIP</b>（例：09211-0602-2026.zip）をダウンロード</li>
+            <li>そのZIPを下の枠に入れる（解凍不要）。同じ市町村なら次の案件でもそのまま使えます</li>
+          </ol>
+          <label class="drop" id="kzDrop"><input type="file" id="kzFile" accept=".zip" hidden>ここに市町村ZIPをドロップ（またはクリックして選択）</label>
+          <div id="kzMsg" style="font-size:12px;margin-top:4px"></div>
+          <div class="row" style="margin-top:6px"><button class="btn sm" id="kzFind" disabled>入力中の所在・地番を公図データで探す</button></div>
+          <div class="cands" id="kzCands"></div>
+          <div id="kzAlign" class="hidden" style="margin-top:8px">
+            <div style="font-size:12.5px" id="kzStepTxt"></div>
+            <div id="kzSvgBox" style="margin-top:6px"></div>
+            <div id="kzInfo" style="font-size:12px;color:var(--sub);margin-top:4px"></div>
+            <div class="row" style="margin-top:6px">
+              <button class="btn sm" id="kzGo" disabled>この位置で判定</button>
+              <button class="btn sub sm hidden" id="kzMore">2点目も指定する</button>
+              <button class="btn sub sm" id="kzRedo">やり直す</button>
+              <button class="btn sub sm hidden" id="kzOne" disabled></button>
+            </div>
+            <div class="hint">公図は形のゆがみがあるため、位置は目安です。角は自動で近くの頂点に吸着します。オレンジ線が周りの道路・畦と合っているか航空写真で確認してください。</div>
+          </div>
+        </div>
+        <div style="font-weight:700;font-size:13px;margin-top:10px">B. 外部地図で位置を特定</div>
         <ol>
           <li>下のボタンでマップル（法務局地図ビューア）を開き、所在・地番で検索。任意座標系（公図のみ）の地域も索引図で探せます。</li>
           <li>マップルで見つからなければ Yahoo!マップで「所在＋地番」を検索。</li>
@@ -177,7 +203,7 @@ table.srcs tr+tr{border-top:1px dashed var(--line)}
       <div class="card">
         <h2><span class="num">3</span>ハザード（重ねるハザードマップ）</h2>
         <div id="hzList"></div>
-        <div class="note" style="margin-top:8px">※筆の範囲内を最大30点抽出し、最も厳しい区分を表示しています。「該当なし」は想定区域外、または該当データが公開されていない地域です。最終確認は各自治体のハザードマップで行ってください。</div>
+        <div class="note" style="margin-top:8px">※筆の範囲内を最大30点抽出し、最も厳しい区分を表示しています。洪水と土砂災害は、筆の外周30m以内に区域がある場合も「周辺30m以内に〜」と注意表示します（過去の照合で、役所の回答が「浸水あり」なのに筆が区域のすぐ外だった例があったため）。「該当なし」は想定区域外、または該当データが公開されていない地域です。最終確認は各自治体のハザードマップで行ってください。</div>
       </div>
     </div>
 
@@ -238,15 +264,15 @@ const DEPTH8 = [["#FFFFB3","0.3m未満"],["#F7F5A9","0.3〜0.5m"],["#F8E1A6","0.
 const FLOOD = [["#FFFFB3","0.3m未満"],["#F7F5A9","0.5m未満"],["#F8E1A6","0.5〜1.0m"],["#FFD8C0","0.5〜3.0m"],["#FFB7B7","3.0〜5.0m"],["#FF9191","5.0〜10m"],["#F285C9","10〜20m"],["#DC7ADC","20m以上"]];
 const KEIZOKU = [["#A0D2FF","12時間未満"],["#0041FF","12時間〜1日"],["#FAF500","1日〜3日"],["#FF9900","3日〜1週間"],["#FF2800","1週間〜2週間"],["#B40068","2週間〜4週間"],["#600000","4週間以上"]];
 const HAZ = [
-  { id:"flood",  name:"洪水浸水想定（想定最大規模）", path:"01_flood_l2_shinsuishin_data", legend:FLOOD, on:true },
+  { id:"flood",  name:"洪水浸水想定（想定最大規模）", path:"01_flood_l2_shinsuishin_data", legend:FLOOD, on:true, ring:true },
   { id:"keizoku",name:"浸水継続時間（想定最大規模）", path:"01_flood_l2_keizoku_data", legend:KEIZOKU },
   { id:"hanran", name:"家屋倒壊等氾濫想定区域（氾濫流）", path:"01_flood_l2_kaokutoukai_hanran_data", legend:[["#FF0000","区域内"]] },
   { id:"kagan",  name:"家屋倒壊等氾濫想定区域（河岸侵食）", path:"01_flood_l2_kaokutoukai_kagan_data", legend:[["#FF0000","区域内"]] },
   { id:"takashio",name:"高潮浸水想定", path:"03_hightide_l2_shinsuishin_data", legend:DEPTH8 },
   { id:"tsunami",name:"津波浸水想定", path:"04_tsunami_newlegend_data", legend:DEPTH8 },
-  { id:"doseki", name:"土砂災害警戒区域（土石流）", path:"05_dosekiryukeikaikuiki", legend:[["#E6C832","警戒区域"],["#A50021","特別警戒区域"]], on:true },
-  { id:"kyukei", name:"土砂災害警戒区域（急傾斜地の崩壊）", path:"05_kyukeishakeikaikuiki", legend:[["#FAE600","警戒区域"],["#FA2800","特別警戒区域"]], on:true },
-  { id:"jisuberi",name:"土砂災害警戒区域（地すべり）", path:"05_jisuberikeikaikuiki", legend:[["#FF9900","警戒区域"],["#B40000","特別警戒区域"]], on:true },
+  { id:"doseki", name:"土砂災害警戒区域（土石流）", path:"05_dosekiryukeikaikuiki", legend:[["#E6C832","警戒区域"],["#A50021","特別警戒区域"]], on:true, ring:true },
+  { id:"kyukei", name:"土砂災害警戒区域（急傾斜地の崩壊）", path:"05_kyukeishakeikaikuiki", legend:[["#FAE600","警戒区域"],["#FA2800","特別警戒区域"]], on:true, ring:true },
+  { id:"jisuberi",name:"土砂災害警戒区域（地すべり）", path:"05_jisuberikeikaikuiki", legend:[["#FF9900","警戒区域"],["#B40000","特別警戒区域"]], on:true, ring:true },
   { id:"keiryu", name:"土石流危険渓流", path:"05_dosekiryukikenkeiryu", legend:[["#F59965","該当"]] },
   { id:"kyukasho",name:"急傾斜地崩壊危険箇所", path:"05_kyukeisyachihoukai", legend:[["#E0E0FE","該当"]] },
   { id:"jisukasho",name:"地すべり危険箇所", path:"05_jisuberikikenkasyo", legend:[["#FFEBDF","該当"]] },
@@ -264,6 +290,7 @@ const map = new maplibregl.Map({
       base: { type:"raster", tiles:[BASEMAPS.photo.url], tileSize:256, maxzoom:18, attribution:'<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">地理院タイル</a>' },
       fude: { type:"vector", url:"pmtiles://"+CONFIG.AMX_URL, attribution:'登記所備付地図データ（法務省）/ AMXプロジェクト' },
       sel:  { type:"geojson", data:{type:"FeatureCollection",features:[]} },
+      kz:   { type:"geojson", data:{type:"FeatureCollection",features:[]} },
     },
     layers: [
       { id:"base", type:"raster", source:"base" },
@@ -274,6 +301,9 @@ const map = new maplibregl.Map({
         paint:{ "text-color":"#111", "text-halo-color":"#fff", "text-halo-width":1.4 } },
       { id:"sel-fill", type:"fill", source:"sel", paint:{ "fill-color":"#00e5ff", "fill-opacity":0.18 } },
       { id:"sel-line", type:"line", source:"sel", paint:{ "line-color":"#00e5ff", "line-width":3 } },
+      { id:"kz-fill", type:"fill", source:"kz", filter:["==",["get","t"],1], paint:{ "fill-color":"#ff9800", "fill-opacity":0.25 } },
+      { id:"kz-line", type:"line", source:"kz", paint:{ "line-color":"#ff9800", "line-width":["case",["==",["get","t"],1],3,1.2], "line-dasharray":[2,1] } },
+      { id:"kz-label", type:"symbol", source:"kz", minzoom:16.5, layout:{ "text-field":["get","chiban"], "text-font":["Open Sans Semibold"], "text-size":11 }, paint:{ "text-color":"#ff9800", "text-halo-color":"#000", "text-halo-width":1.2 } },
     ],
   },
 });
@@ -398,6 +428,8 @@ const SRC = {
   mapple: { cls:"src-man", label:"マップルで特定（手動）", detail:"MAPPLE法務局地図ビューアで確認した地点を担当者が入力", url:"https://mapple.com/labs/" },
   yahoo:  { cls:"src-man", label:"Yahoo!マップで特定（手動）", detail:"Yahoo!マップで確認した地点を担当者が入力", url:"https://map.yahoo.co.jp/" },
   other:  { cls:"src-man", label:"その他の地図で特定（手動）", detail:"Googleマップ・現地確認等で担当者が入力", url:"" },
+  kouzu:  { cls:"src-amx", label:"公図データ（法務省・最新年版ZIP）で特定", detail:"法務省 登記所備付地図データ（G空間情報センター配布の市町村ZIP）の公共座標の筆", url:"https://front.geospatial.jp/moj-chizu-xml-readme/" },
+  kouzum: { cls:"src-man", label:"公図データ＋手動位置合わせ（目安）", detail:"法務省 登記所備付地図データ（任意座標系＝公図）の筆形状を、担当者が航空写真に位置合わせ", url:"https://front.geospatial.jp/moj-chizu-xml-readme/" },
 };
 let lastQuery = { addr:"", chiban:"" };
 function showFallback(addr, chiban, pt){
@@ -405,6 +437,7 @@ function showFallback(addr, chiban, pt){
   $("fallback").classList.remove("hidden");
   $("lnkYahoo").href = "https://map.yahoo.co.jp/search?q="+encodeURIComponent(q);
   $("fbLL").value = "";
+  if (KZ.rows && KZ.code){ const mu=FAC.mu[String(+KZ.code)]; if(mu && normPlace(addr).includes(normPlace(mu[1]).replace(/^.*?郡/,""))) setTimeout(()=>{ $("kzCands").innerHTML=""; kzFind(); },50); }
   $("btnCopyQ").onclick = async()=>{ try{ await navigator.clipboard.writeText(q); $("btnCopyQ").textContent="コピーしました"; }catch(e){ $("btnCopyQ").textContent=q; } };
 }
 function hideFallback(){ $("fallback").classList.add("hidden"); }
@@ -460,7 +493,7 @@ function zoneMatches(zone, addrN){
 }
 
 async function searchChiban(addr, chiban){
-  $("cands").innerHTML=""; hideFallback();
+  $("cands").innerHTML=""; hideFallback(); try{ hideKzAlign(); }catch(e){}
   const cb = normChiban(chiban);
   lastQuery = { addr, chiban:cb };
   if (!addr || !cb){ setMsg("所在と地番を入力してください。",true); return; }
@@ -499,9 +532,9 @@ async function searchChiban(addr, chiban){
   const why = zoneSeen
     ? `この大字は登記所備付地図にありますが、地番「${esc(cb)}」が見つかりませんでした（分筆・合筆・地番変更、または表記違いの可能性）。`
     : `この大字は登記所備付地図に収録されていません（公図のみの地域の可能性）。`;
-  if (loose.length){ setMsg(why+"下の候補は別の大字の同じ地番です。該当しなければ外部地図で特定してください。",true); showCands(loose.slice(0,8)); showFallback(addr, cb, g?.c); return; }
+  if (loose.length){ setMsg(why+"下の候補は別の大字の同じ地番です。該当しなければ、下のA（公図データ）またはB（外部地図）で特定してください。",true); showCands(loose.slice(0,8)); showFallback(addr, cb, g?.c); return; }
   // ---- 代替2：マップル → Yahoo!マップ（手動）
-  setMsg(why+"下の手順でマップル → Yahoo!マップの順に探してください。",true);
+  setMsg(why+"下のA（公図データ）で探すか、B（マップル → Yahoo!マップ）で位置を特定してください。",true);
   showFallback(addr, cb, g?.c);
   if (g) map.flyTo({center:g.c, zoom:16});
 }
@@ -552,8 +585,225 @@ $("btnLL").onclick = ()=>{ const ll=parseLL($("inLL").value); if(!ll) return set
 $("btnFb").onclick = ()=>{ const ll=parseLL($("fbLL").value); if(!ll) return setMsg("緯度経度・URLを読み取れませんでした。",true); searchPoint(ll[0],ll[1],$("fbSrc").value,{...lastQuery}); };
 $("fbLL").addEventListener("keydown",e=>{ if(e.key==="Enter" && !e.isComposing) $("btnFb").click(); });
 $("inLL").addEventListener("keydown",e=>{ if(e.key==="Enter" && !e.isComposing) $("btnLL").click(); });
-map.on("click", e=>{ if (map.getZoom()<14){ map.flyTo({center:e.lngLat, zoom:16}); return; } searchPoint(e.lngLat.lng, e.lngLat.lat, "click"); });
+map.on("click", e=>{ if (KZ.mode==="pickMap"){ kzOnMapClick(e.lngLat.lng, e.lngLat.lat); return; } if (map.getZoom()<14){ map.flyTo({center:e.lngLat, zoom:16}); return; } searchPoint(e.lngLat.lng, e.lngLat.lat, "click"); });
 map.on("mousemove", e=>{ map.getCanvas().style.cursor = map.getZoom()>=15 ? "crosshair" : ""; });
+
+/* ================= 公図ファイル（法務省 登記所備付地図データ・市町村ZIP）================= */
+const KZ = { zip:null, name:"", code:"", rows:null, xmlCache:new Map(), mode:null, sel:null, pairs:[], pend:null };
+function loadScript(src){ return new Promise((ok,ng)=>{ const s=document.createElement("script"); s.src=src; s.onload=ok; s.onerror=()=>ng(new Error("load "+src)); document.head.appendChild(s); }); }
+async function kzLibs(){
+  if (!window.fflate) await loadScript("https://unpkg.com/fflate@0.8.2/umd/index.js");
+  if (!window.proj4) await loadScript("https://unpkg.com/proj4@2.12.1/dist/proj4.js");
+}
+const KZ_ORIGIN = {1:[33,129.5],2:[33,131],3:[36,132+1/6],4:[33,133.5],5:[36,134+1/3],6:[36,136],7:[36,137+1/6],8:[36,138.5],9:[36,139+5/6],10:[40,140+5/6],11:[44,140.25],12:[44,142.25],13:[44,144.25],14:[26,142],15:[26,127.5],16:[26,124],17:[26,131],18:[20,136],19:[26,154]};
+function kzSetMsg(h,err=false){ const m=$("kzMsg"); m.innerHTML=h; m.style.color=err?"var(--ng)":"var(--sub)"; }
+async function kzOnFile(file){
+  try{
+    kzSetMsg(`<span class="spin"></span> 「${esc(file.name)}」を読み込んでいます…`);
+    await kzLibs();
+    const u8 = new Uint8Array(await file.arrayBuffer());
+    const files = fflate.unzipSync(u8, { filter: f => /search-list\.csv$/i.test(f.name) });
+    const csvName = Object.keys(files)[0];
+    if (!csvName) throw new Error("このZIPには地番の一覧（search-list.csv）がありません。G空間情報センターの市町村ZIPをそのまま入れてください。");
+    const text = new TextDecoder("shift_jis").decode(files[csvName]);
+    const rows = text.split(/\r?\n/).slice(1).map(l=>l.split(",")).filter(r=>r.length>=4);
+    KZ.zip=u8; KZ.name=file.name; KZ.rows=rows; KZ.xmlCache.clear();
+    KZ.code = (file.name.match(/^(\d{5})/)||[])[1] || (rows[0]?.[0]||"").slice(0,5);
+    const mu = FAC.mu[String(+KZ.code)];
+    kzSetMsg(`読み込み完了：${esc(mu?mu[0]+mu[1]:KZ.code)}（地番 ${rows.length.toLocaleString()}件）`);
+    $("kzFind").disabled=false;
+    if (lastQuery.addr && lastQuery.chiban) kzFind();
+  }catch(e){ kzSetMsg(esc(e.message||String(e)),true); }
+}
+function kzMatchRows(addr, cb){
+  const addrN = normPlace(addr);
+  const hit = KZ.rows.filter(r => normChiban(r[3])===cb);
+  const scored = hit.map(r => { const zn = normPlace(r[2]); return { r, ok: addrN.includes(zn), len: zn.length }; }).filter(x=>x.ok);
+  if (!scored.length) return { list:[], other:hit };
+  const L = Math.max(...scored.map(x=>x.len));
+  return { list: scored.filter(x=>x.len===L).map(x=>x.r), other:[] };
+}
+function kzGetXml(inner){
+  if (KZ.xmlCache.has(inner)) return KZ.xmlCache.get(inner);
+  const outer = fflate.unzipSync(KZ.zip, { filter: f => f.name.split("/").pop()===inner });
+  const innerBytes = Object.values(outer)[0]; if (!innerBytes) throw new Error(inner+" が見つかりません");
+  const xs = fflate.unzipSync(innerBytes, { filter: f => /\.xml$/i.test(f.name) });
+  const xml = new TextDecoder("utf-8").decode(Object.values(xs)[0]);
+  const doc = new DOMParser().parseFromString(xml, "application/xml");
+  const parsed = kzParse(doc);
+  KZ.xmlCache.set(inner, parsed); return parsed;
+}
+function kzParse(doc){
+  const T = (el,n) => el.getElementsByTagNameNS("*",n);
+  const txt = (el,n) => { const e=T(el,n)[0]; return e?e.textContent.trim():""; };
+  const root = doc.documentElement;
+  const crs = txt(root,"座標系");
+  const P = new Map();
+  for (const p of T(root,"GM_Point")){ const d=T(p,"DirectPosition")[0]; if(d) P.set(p.getAttribute("id"), [ +txt(d,"Y"), +txt(d,"X") ]); }
+  const C = new Map();
+  for (const c of T(root,"GM_Curve")){
+    const pts=[];
+    for (const col of T(c,"GM_PointArray.column")){
+      const d=T(col,"GM_Position.direct")[0];
+      if (d) pts.push([+txt(d,"Y"), +txt(d,"X")]);
+      else { const r=T(col,"GM_PointRef.point")[0]; if(r && P.has(r.getAttribute("idref"))) pts.push(P.get(r.getAttribute("idref"))); }
+    }
+    C.set(c.getAttribute("id"), pts);
+  }
+  const ringOf = (gens) => { let ring=[];
+    for (const g of gens){ const seg=C.get(g.getAttribute("idref")); if(!seg||!seg.length) continue;
+      if (!ring.length){ ring=seg.slice(); continue; }
+      const eq=(a,b)=>a[0]===b[0]&&a[1]===b[1]; const last=ring[ring.length-1];
+      if (eq(last,seg[0])) ring.push(...seg.slice(1));
+      else if (eq(last,seg[seg.length-1])) ring.push(...seg.slice().reverse().slice(1));
+      else if (ring.length===2 && eq(ring[0],seg[0])) { ring.reverse(); ring.push(...seg.slice(1)); }
+      else if (ring.length===2 && eq(ring[0],seg[seg.length-1])) { ring.reverse(); ring.push(...seg.slice().reverse().slice(1)); }
+      else ring.push(...seg);
+    }
+    if (ring.length>2){ const a=ring[0], b=ring[ring.length-1]; if(a[0]!==b[0]||a[1]!==b[1]) ring.push(a.slice()); }
+    return ring; };
+  const S = new Map();
+  for (const s of T(root,"GM_Surface")){
+    const ext = T(s,"GM_SurfaceBoundary.exterior")[0]; if(!ext) continue;
+    const rings=[ringOf(T(ext,"GM_CompositeCurve.generator"))];
+    for (const inn of T(s,"GM_SurfaceBoundary.interior")) rings.push(ringOf(T(inn,"GM_CompositeCurve.generator")));
+    S.set(s.getAttribute("id"), rings.filter(r=>r.length>=4));
+  }
+  const fude=[];
+  for (const h of T(root,"筆")){
+    const f=T(h,"形状")[0]; const rings=f?S.get(f.getAttribute("idref")):null; if(!rings||!rings.length) continue;
+    fude.push({ oaza:txt(h,"大字名"), chome:txt(h,"丁目名"), koaza:txt(h,"小字名"), chiban:txt(h,"地番"), seido:txt(h,"精度区分"), shubetsu:txt(h,"座標値種別"), rings });
+  }
+  return { crs, city:txt(root,"市区町村名"), mapName:txt(root,"地図名"), kind:txt(root,"地図種類"), cls:txt(root,"地図分類"), scale:txt(root,"縮尺分母"), fude };
+}
+function kzZoneOf(r){ return r[2]; }
+async function kzFind(){
+  const addr=lastQuery.addr, cb=lastQuery.chiban;
+  if (!KZ.rows){ kzSetMsg("先に市町村ZIPを入れてください。",true); return; }
+  if (!addr||!cb){ kzSetMsg("上の「地番で探す」に所在と地番を入れて検索してから使ってください。",true); return; }
+  const mu = FAC.mu[String(+KZ.code)];
+  if (mu && !normPlace(addr).includes(normPlace(mu[1]).replace(/^.*?郡/,""))) { kzSetMsg(`入れたZIPは${esc(mu[0]+mu[1])}のデータです。所在「${esc(addr)}」と市町村が違います。`,true); return; }
+  const m = kzMatchRows(addr, cb);
+  if (!m.list.length){ kzSetMsg(`公図データにも地番「${esc(cb)}」が見つかりませんでした。`+(m.other.length?`（同じ地番：${m.other.slice(0,5).map(r=>esc(r[2])).join("、")}）`:"（分筆・合筆、または地番の誤りの可能性）"),true); return; }
+  if (m.list.length>1){
+    kzSetMsg("同じ地番が複数の図面にあります。選んでください。");
+    const box=$("kzCands"); box.innerHTML="";
+    m.list.forEach(r=>{ const b=document.createElement("button"); b.className="btn sub sm"; b.textContent=`${r[2]} ${r[3]}（${r[0]}）`; b.onclick=()=>{ box.innerHTML=""; kzOpen(r); }; box.appendChild(b); });
+    return;
+  }
+  kzOpen(m.list[0]);
+}
+async function kzOpen(row){
+  try{
+    kzSetMsg(`<span class="spin"></span> 図面「${esc(row[0])}」を開いています…`);
+    await new Promise(r=>setTimeout(r,30));
+    const d = kzGetXml(row[0]);
+    const oaza = normPlace(row[2]).replace(normPlace(d.city),"");
+    const t = d.fude.find(f => normChiban(f.chiban)===normChiban(row[3]) && (!oaza || normPlace(f.oaza+(f.chome||"")).includes(oaza) || oaza.includes(normPlace(f.oaza))));
+    if (!t) throw new Error("図面の中に地番が見つかりませんでした。");
+    KZ.sel = { d, t, row };
+    const props = { "地番区域": d.city+"_"+t.oaza+(t.chome&&t.chome!=="—"?"_"+t.chome:""), "地番": t.chiban, "精度区分": t.seido||"—", "座標値種別": t.shubetsu, "縮尺分母": d.scale, "_kouzu": { kind:d.kind, cls:d.cls, crs:d.crs, file:row[0] } };
+    const m = d.crs.match(/公共座標(\d+)系/);
+    if (m){
+      const z=+m[1], [lat0,lon0]=KZ_ORIGIN[z];
+      const def=`+proj=tmerc +lat_0=${lat0} +lon_0=${lon0} +k=0.9999 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs`;
+      const conv = ring => ring.map(([e,n]) => proj4(def,"WGS84",[e,n]));
+      const geom = turf.polygon(t.rings.map(conv), props);
+      kzSetMsg(`公図データ（${esc(d.crs)}・${esc(d.kind)}）で見つかりました。位置座標を持つ図面なので、そのまま判定します。`);
+      hideKzAlign(); hideFallback(); setMsg("");
+      return showParcel(geom, "kouzu");
+    }
+    // 任意座標系 → 位置合わせ
+    kzSetMsg(`公図データで見つかりました（${esc(d.crs)}・${esc(d.kind)}）。この図面は位置座標を持たないため、下で航空写真に位置合わせしてください。`);
+    kzStartAlign();
+  }catch(e){ kzSetMsg(esc(e.message||String(e)),true); }
+}
+/* ---- 位置合わせ（任意座標系） ---- */
+function kzNeighbors(){
+  const {d,t}=KZ.sel; const c = kzCenter(t.rings[0]); const R=90;
+  return d.fude.filter(f => f.rings[0].some(([x,y]) => Math.abs(x-c[0])<R && Math.abs(y-c[1])<R));
+}
+function kzCenter(r){ let x=0,y=0; r.forEach(p=>{x+=p[0];y+=p[1];}); return [x/r.length,y/r.length]; }
+function hideKzAlign(){ $("kzAlign").classList.add("hidden"); KZ.mode=null; map.getCanvas().style.cursor=""; try{ map.getSource("kz").setData({type:"FeatureCollection",features:[]}); }catch(e){} }
+function kzStartAlign(){
+  KZ.pairs=[]; KZ.pend=null; KZ.mode="pickKouzu";
+  $("kzAlign").classList.remove("hidden");
+  kzDrawSvg(); kzStep();
+}
+function kzStep(){
+  const n=KZ.pairs.length, s=$("kzStepTxt");
+  if (KZ.mode==="pickKouzu") s.innerHTML = `<b>${n===0?"①":"③"}</b> 左の公図で、航空写真でも分かる<b>土地の角</b>をクリックしてください（${n===0?"1点目":"2点目：1点目からなるべく離れた角"}）。`;
+  else if (KZ.mode==="pickMap") s.innerHTML = `<b>${n===0?"②":"④"}</b> 右の地図（航空写真）で、<b>同じ角</b>をクリックしてください。`;
+  else s.innerHTML = n>=2 ? "2点で位置合わせしました。地図上のオレンジ線（公図）が周りの道路・畦とずれていなければ「この位置で判定」を押してください。" : "1点で配置しました（縮尺そのまま・図面の上を北と仮定）。向きがずれている場合は2点目も指定してください。";
+  $("kzOne").disabled = !(KZ.pairs.length===1 && !KZ.mode);
+  $("kzGo").disabled = !(KZ.pairs.length>=1 && !KZ.mode);
+  $("kzMore").classList.toggle("hidden", !(KZ.pairs.length===1 && !KZ.mode));
+}
+function kzDrawSvg(){
+  const {t}=KZ.sel; const nb=kzNeighbors(); const c=kzCenter(t.rings[0]); const R=70, W=300;
+  const tx = ([x,y]) => [ (x-(c[0]-R))/(2*R)*W, W-(y-(c[1]-R))/(2*R)*W ];
+  let svg=`<svg viewBox="0 0 ${W} ${W}" width="100%" style="background:#fff;border:1px solid var(--line);border-radius:8px;cursor:crosshair" id="kzSvg">`;
+  for (const f of nb){ const isT=f===t; const ring=f.rings[0];
+    svg+=`<polygon points="${ring.map(p=>tx(p).join(",")).join(" ")}" fill="${isT?"#F7C94B":"none"}" fill-opacity="${isT?0.8:0}" stroke="#23472F" stroke-width="${isT?1.6:0.6}"/>`;
+    const cc=tx(kzCenter(ring)); if(cc[0]>8&&cc[0]<W-8&&cc[1]>8&&cc[1]<W-8) svg+=`<text x="${cc[0]}" y="${cc[1]}" font-size="${isT?11:7}" text-anchor="middle" dominant-baseline="middle" fill="#111" ${isT?'font-weight="700"':""}>${esc(f.chiban)}</text>`;
+  }
+  KZ.pairs.forEach((p,i)=>{ const q=tx(p.src); svg+=`<circle cx="${q[0]}" cy="${q[1]}" r="5" fill="#e53935"/><text x="${q[0]+7}" y="${q[1]-6}" font-size="10" fill="#e53935" font-weight="700">${i+1}</text>`; });
+  if (KZ.pend){ const q=tx(KZ.pend); svg+=`<circle cx="${q[0]}" cy="${q[1]}" r="5" fill="none" stroke="#e53935" stroke-width="2"/>`; }
+  svg+="</svg>";
+  $("kzSvgBox").innerHTML=svg;
+  const el=$("kzSvg");
+  el.onclick = (ev)=>{
+    if (KZ.mode!=="pickKouzu") return;
+    const r=el.getBoundingClientRect(); const sx=(ev.clientX-r.left)/r.width*W, sy=(ev.clientY-r.top)/r.height*W;
+    const X=c[0]-R+sx/W*2*R, Y=c[1]-R+(W-sy)/W*2*R;
+    // 近くの頂点に吸着
+    let best=null, bd=1e9; for(const f of nb) for(const p of f.rings[0]){ const dd=(p[0]-X)**2+(p[1]-Y)**2; if(dd<bd){bd=dd;best=p;} }
+    KZ.pend = (bd < (R*0.08)**2) ? best.slice() : [X,Y];
+    KZ.mode="pickMap"; map.getCanvas().style.cursor="crosshair"; kzDrawSvg(); kzStep();
+  };
+}
+function kzOnMapClick(lng,lat){
+  KZ.pairs.push({ src:KZ.pend, dst:[lng,lat] }); KZ.pend=null; KZ.mode=null; map.getCanvas().style.cursor="";
+  kzDrawSvg(); kzPreview(); kzStep();
+}
+function kzTransform(){
+  const p=KZ.pairs; const o=p[0].dst; const k=Math.cos(o[1]*Math.PI/180);
+  const toM = ([lon,lat]) => [ (lon-o[0])*111320*k, (lat-o[1])*110950 ];
+  const toLL = ([x,y]) => [ o[0]+x/(111320*k), o[1]+y/110950 ];
+  let a=[1,0];
+  if (p.length>=2){
+    const s=[p[1].src[0]-p[0].src[0], p[1].src[1]-p[0].src[1]]; const t=toM(p[1].dst);
+    const den=s[0]*s[0]+s[1]*s[1]; if (den>1) a=[ (t[0]*s[0]+t[1]*s[1])/den, (t[1]*s[0]-t[0]*s[1])/den ];
+  }
+  const fn = ([x,y]) => { const dx=x-p[0].src[0], dy=y-p[0].src[1]; return toLL([a[0]*dx-a[1]*dy, a[1]*dx+a[0]*dy]); };
+  return { fn, scale:Math.hypot(a[0],a[1]), rot:Math.atan2(a[1],a[0])*180/Math.PI };
+}
+function kzPreview(){
+  if (!KZ.pairs.length) return;
+  const {fn,scale,rot}=kzTransform(); const nb=kzNeighbors();
+  const fc={type:"FeatureCollection",features:nb.map(f=>({type:"Feature",properties:{chiban:f.chiban,t:f===KZ.sel.t?1:0},geometry:{type:"Polygon",coordinates:f.rings.map(r=>r.map(fn))}}))};
+  map.getSource("kz").setData(fc);
+  const tg=fc.features.find(f=>f.properties.t); const bb=turf.bbox(tg);
+  map.fitBounds([[bb[0],bb[1]],[bb[2],bb[3]]],{padding:160,maxZoom:18.5,duration:500});
+  $("kzInfo").innerHTML = KZ.pairs.length>=2 ? `縮尺補正 ×${scale.toFixed(2)}・回転 ${rot.toFixed(0)}°${(scale<0.8||scale>1.25)?'<br><span style="color:var(--ng)">※縮尺補正が大きすぎます。点の対応が違っていないか確認してください。</span>':""}` : "";
+}
+function kzGo(){
+  const {fn}=kzTransform(); const {d,t,row}=KZ.sel;
+  const props = { "地番区域": d.city+"_"+t.oaza, "地番": t.chiban, "精度区分":"—（公図を手動で位置合わせ）", "座標値種別": t.shubetsu, "縮尺分母": d.scale, "_kouzu": { kind:d.kind, cls:d.cls, crs:d.crs, file:row[0], pairs:KZ.pairs.length } };
+  const geom = turf.polygon(t.rings.map(r=>r.map(fn)), props);
+  $("kzAlign").classList.add("hidden"); hideFallback(); setMsg("公図を手動で位置合わせした結果です。位置には数m〜十数mの誤差があり得るため、境界付近の判定は役所で確認してください。",true);
+  showParcel(geom, "kouzum");
+}
+
+$("kzFile").onchange = e=>{ const f=e.target.files[0]; if(f) kzOnFile(f); };
+$("kzDrop").addEventListener("dragover", e=>{ e.preventDefault(); $("kzDrop").classList.add("over"); });
+$("kzDrop").addEventListener("dragleave", ()=>$("kzDrop").classList.remove("over"));
+$("kzDrop").addEventListener("drop", e=>{ e.preventDefault(); $("kzDrop").classList.remove("over"); const f=e.dataTransfer.files[0]; if(f) kzOnFile(f); });
+$("kzFind").onclick = ()=>{ $("kzCands").innerHTML=""; kzFind(); };
+$("kzGo").onclick = kzGo;
+$("kzRedo").onclick = ()=>kzStartAlign();
+$("kzMore").onclick = ()=>{ KZ.mode="pickKouzu"; kzStep(); };
+window.__kz = { KZ, kzCenter, kzOnMapClick };  // 動作確認用
 
 /* ================= 結果表示 ================= */
 let current = null;
@@ -583,7 +833,8 @@ async function showParcel(geom, src="amx"){
       <tr><th>代表点（緯度,経度）</th><td>${pt[1].toFixed(6)}, ${pt[0].toFixed(6)}</td></tr>
       ${PO ? `<tr><th>図上面積（参考）</th><td>— <div class="note">筆の形状データが無いため表示不可（登記簿で確認）</div></td></tr>`
            : `<tr><th>図上面積（参考）</th><td>約 ${Math.round(area).toLocaleString()} ㎡（約 ${(area/3.30579).toFixed(0)} 坪 / ${(area/10000).toFixed(3)} ha）</td></tr>
-      <tr><th>地図の精度</th><td>${esc(p["精度区分"]||"—")}（${esc(p["座標値種別"]||"")}・縮尺1/${esc(p["縮尺分母"]||"")}）</td></tr>`}`;
+      <tr><th>地図の精度</th><td>${esc(p["精度区分"]||"—")}（${esc(p["座標値種別"]||"")}・縮尺1/${esc(p["縮尺分母"]||"")}）</td></tr>`}
+      ${p._kouzu ? `<tr><th>公図データ</th><td>${esc(p._kouzu.kind)}（${esc(p._kouzu.cls)}・${esc(p._kouzu.crs)}）<div class="note">${esc(p._kouzu.file)}${src==="kouzum"?"／位置は手動合わせのため目安":""}</div></td></tr>`:""}`;
     $("rSrcs").innerHTML = [
       ["位置・地番", S.url ? `<a href="${S.url}" target="_blank" rel="noopener">${esc(S.detail)}</a>` : esc(S.detail)],
       ["住所の目安", `<a href="https://maps.gsi.go.jp/development/geocoding.html" target="_blank" rel="noopener">国土地理院 逆ジオコーダ</a>`],
@@ -592,7 +843,7 @@ async function showParcel(geom, src="amx"){
       ["ハザード", `<a href="https://disaportal.gsi.go.jp/" target="_blank" rel="noopener">重ねるハザードマップ</a>（${PO?"地点周辺":"筆の範囲内"}を抽出）`],
     ].map(([k,v])=>`<tr><th>${k}</th><td>${v}</td></tr>`).join("");
     const qs = new URLSearchParams({ q: base.replace(/\s/g,"")+(p["地番"]||""), ll:`${pt[1].toFixed(6)},${pt[0].toFixed(6)}`, src });
-    if (PO){ qs.set("po","1"); qs.set("a", base); qs.set("c", p["地番"]||""); }
+    if (PO || src==="kouzum"){ qs.set("po","1"); qs.set("a", base); qs.set("c", p["地番"]||""); }
     history.replaceState(null,"", "?"+qs.toString());
   };
   drawHead(undefined);
@@ -923,25 +1174,51 @@ function samplePoints(geom){
   }
   return pts;
 }
+const RING_M = 30;
+function ringPoints(geom){
+  const out=[];
+  for (const km of [RING_M/2000, RING_M/1000]){
+    let b; try{ b=turf.buffer(geom, km, {units:"kilometers", steps:16}); }catch(e){ continue; }
+    if(!b) continue;
+    turf.flatten(turf.polygonToLine(b)).features.forEach(line=>{
+      const L=turf.length(line,{units:"kilometers"}); const n=Math.max(8, Math.min(48, Math.round(L*1000/10)));
+      for(let i=0;i<n;i++) out.push(turf.along(line, L*i/n, {units:"kilometers"}).geometry.coordinates);
+    });
+  }
+  return out;
+}
+async function samplePts(h, pts, z){
+  let worst=-1, hits=0, rep=-1;
+  for (let i=0;i<pts.length;i++){
+    const [lon,lat]=pts[i];
+    const [px,py]=lonlat2px(lon,lat,z); const tx=Math.floor(px/256), ty=Math.floor(py/256);
+    const d = await getPx(h.path,z,tx,ty); if(!d) continue;
+    const ix=Math.floor(px-tx*256), iy=Math.floor(py-ty*256); const o=(iy*256+ix)*4;
+    if (d[o+3]<100) continue;
+    const c = classify([d[o],d[o+1],d[o+2]],h.legend);
+    if (i===0) rep=c;
+    hits++; worst=Math.max(worst, c);
+  }
+  return {worst,hits,rep};
+}
 async function runHazard(){
   const box=$("hzList");
   box.innerHTML = HAZ.map(h=>`<div class="hz" id="hz-${h.id}"><span class="sw" style="background:#eee"></span><span>${h.name}</span><span class="spin"></span></div>`).join("");
   const pts = samplePoints(current.geom); const z=17;
+  let ringPts=[]; try{ ringPts=ringPoints(current.geom); }catch(e){}
   current.hz = {};
   await Promise.all(HAZ.map(async h=>{
-    let worst=-1, hits=0, rep=-1;
-    for (let i=0;i<pts.length;i++){
-      const [lon,lat]=pts[i];
-      const [px,py]=lonlat2px(lon,lat,z); const tx=Math.floor(px/256), ty=Math.floor(py/256);
-      const d = await getPx(h.path,z,tx,ty); if(!d) continue;
-      const ix=Math.floor(px-tx*256), iy=Math.floor(py-ty*256); const o=(iy*256+ix)*4;
-      if (d[o+3]<100) continue;
-      const c = classify([d[o],d[o+1],d[o+2]],h.legend);
-      if (i===0) rep=c;
-      hits++; worst=Math.max(worst, c);
-    }
+    const {worst,hits,rep} = await samplePts(h, pts, z);
     const el=$("hz-"+h.id);
-    if (worst<0){ el.innerHTML=`<span class="sw" style="background:#fff"></span><span>${h.name}</span><span class="badge b-ok">該当なし</span>`; current.hz[h.id]="該当なし"; }
+    let nearW=-1;
+    if (worst<0 && h.ring){ try{ nearW=(await samplePts(h, ringPts, z)).worst; }catch(e){} }
+    if (worst<0 && nearW>=0){
+      const [col,label]=h.legend[nearW]; const txt=`該当なし（周辺${RING_M}m以内に${label}）`;
+      el.innerHTML=`<span class="sw" style="background:${col};opacity:.5"></span><span>${h.name}</span><span class="badge b-warn">${txt}</span>`; current.hz[h.id]=txt;
+      map.setLayoutProperty("hz-"+h.id,"visibility","visible");
+      const cb=document.querySelector(`[data-l="hz-${h.id}"]`); if(cb) cb.checked=true;
+    }
+    else if (worst<0){ el.innerHTML=`<span class="sw" style="background:#fff"></span><span>${h.name}</span><span class="badge b-ok">該当なし</span>`; current.hz[h.id]="該当なし"; }
     else {
       const [col,label]=h.legend[worst];
       let txt = label;
@@ -968,7 +1245,7 @@ async function runFromUrl(){
   const src = SRC[sp.get("src")] ? sp.get("src") : "ll";
   if (ll){ const p=parseLL(ll); if(p){
     if (q) $("inAddr").value=q;
-    const manual = (sp.get("po")==="1" || ["mapple","yahoo","other"].includes(src)) ? { addr:sp.get("a")||"", chiban:sp.get("c")||"" } : null;
+    const manual = (sp.get("po")==="1" || ["mapple","yahoo","other","kouzum"].includes(src)) ? { addr:sp.get("a")||"", chiban:sp.get("c")||"" } : null;
     if (manual) lastQuery = manual;
     return searchPoint(p[0],p[1],src,manual);
   } }
